@@ -1,128 +1,137 @@
+# v6: TT18, KH
 import os,json
 from urllib.request import urlopen
-FA=0x0101010101010101;FH=0x8080808080808080;FU=(1<<64)-1
-R=[4,4,6,9,12,15,18,21]
-PM=[R[r]+(2 if 2<=f<=5 else 0) for r in range(8) for f in range(8)]
-MAN=100;KING=175;MATE=100000
-TT=[None]*(1<<17);TTM=(1<<17)-1
-NOD=[0];BUD=[15000]
-class A(Exception):pass
+FA=0x0101010101010101;FH=0x8080808080808080
+PM=[r*3+2*(1<f<6)+4*(r<1)+(r==1) for r in range(8) for f in range(8)]
+PK=[3*(1<r<6 and 1<f<6)+2*(2<r<5 and 2<f<5) for r in range(8) for f in range(8)]
+KD=((7,FA),(9,FH),(-7,FH),(-9,FA))
+TT=[None]*262144;TTM=262143
+K=[0]*256;H={}
+N=[0,0]
+A=Exception
 def cf(p,ek,em,oc,kg,bl,pa,cp,ck,out):
  anyc=False
  for d in (7,9,-7,-9) if kg else (7,9) if bl else (-9,-7):
-  df=1 if d%4==1 else -1
+  df=1-2*(d in(7,-9))
   lf=(p&7)+2*df
-  if lf<0 or lf>7:continue
+  if lf//8:continue
   land=p+2*d
-  if land<0 or land>63:continue
+  if land//64:continue
   mb=1<<(p+d)
-  if not em&mb:continue
-  if oc&(1<<land):continue
-  anyc=True;c=mb if ek&mb else 0
-  if not kg and (land>=56 if bl else land<8):
-   out.append((tuple(pa+[land]),cp|mb,ck|c,True));continue
-  cf(land,ek^c,em^mb,oc^(1<<p)^(1<<land)^mb,kg,bl,pa+[land],cp|mb,ck|c,out)
- if not anyc and len(pa)>1:out.append((tuple(pa),cp,ck,False))
+  if not em&mb or oc>>land&1:continue
+  anyc=True;c=mb&ek
+  if not kg and land//8==7*bl:
+   out.append((pa+(land,),cp|mb,ck|c,True));continue
+  cf(land,ek^c,em^mb,oc^(1<<p|1<<land)^mb,kg,bl,pa+(land,),cp|mb,ck|c,out)
+ if not anyc and pa[1:]:out.append((pa,cp,ck,False))
 def qm(P,ds,cr,nm,res):
  for sh,msk in ds:
   t=((P&~msk)<<sh if sh>0 else (P&~msk)>>-sh)&nm
   while t:
    l=t&-t;sq=l.bit_length()-1;t^=l
-   c=cr(sq) if cr else False
-   res.append((((sq-sh),sq),0,0,c,75 if c else 0))
+   c=sq>=cr if cr>0 else sq<-cr
+   res.append(((sq-sh,sq),0,0,c,75*c))
 def gen(B,black):
- o=0 if black else 2;M,K,EM,EK=B[o],B[o+1],B[2-o],B[3-o]
- E=EM|EK;occ=B[0]|B[1]|B[2]|B[3];caps=[];m=M|K
+ M,K,EM,EK=B if black else B[2:]+B[:2]
+ occ=M|K|EM|EK;caps=[];m=M|K
  while m:
   l=m&-m;sq=l.bit_length()-1;m^=l
-  cf(sq,EK,E,occ,(K>>sq)&1,black,[sq],0,0,caps)
+  cf(sq,EK,EM|EK,occ,(K>>sq)&1,black,(sq,),0,0,caps)
  if caps:
-  return [(p,cm,ck,cr,cm.bit_count()*100+ck.bit_count()*75+(75 if cr else 0)) for p,cm,ck,cr in caps]
- res=[];nm=~occ&FU
- if black:
-  qm(M,((7,FA),(9,FH)),lambda s:s>=56,nm,res)
-  qm(K,((7,FA),(9,FH),(-7,FH),(-9,FA)),None,nm,res)
- else:
-  qm(M,((-9,FA),(-7,FH)),lambda s:s<8,nm,res)
-  qm(K,((-9,FA),(-7,FH),(7,FA),(9,FH)),None,nm,res)
+  return [(p,cm,ck,cr,25*(4*cm.bit_count()+3*ck.bit_count()+3*cr)) for p,cm,ck,cr in caps]
+ res=[];nm=~occ&2**64-1
+ D=KD[:2] if black else(KD[3],KD[2])
+ qm(M,D,56 if black else-8,nm,res)
+ qm(K,KD,0,nm,res)
  return res
 def ev(B,black):
- s=0
- for b,V in ((B[0],MAN),(B[1],KING)):
+ s=n=0
+ for x,b in enumerate(B):
+  V=100+75*(x&1);T=(PM,PK)[x&1];w=x>1;q=56*w;g=1-2*w
   while b:
-   l=b&-b;s+=V+PM[l.bit_length()-1];b^=l
- for b,V in ((B[2],MAN),(B[3],KING)):
-  while b:
-   l=b&-b;s-=V+PM[(l.bit_length()-1)^56];b^=l
+   l=b&-b;n+=1;s+=g*(V+T[(l.bit_length()-1)^q]);b^=l
+ s+=s*(24-n)//96
  return s if black else -s
 def make(B,mv,black):
- p,ca,ck,cr,_=mv;o=0 if black else 2;fr,to=p[0],p[-1]
+ p,ca,ck,cr,_=mv;o=2*(not black);fr,to=p[0],p[-1]
  wk=(B[o+1]>>fr)&1
- if wk:B[o+1]&=~(1<<fr);B[o+1]|=1<<to
- elif cr:B[o]&=~(1<<fr);B[o+1]|=1<<to
- else:B[o]&=~(1<<fr);B[o]|=1<<to
+ B[o+1 if wk else o]&=~(1<<fr);B[o+1 if wk or cr else o]|=1<<to
  B[2-o]&=~(ca&~ck);B[3-o]&=~ck
-def unmake(B,mv,black):
- p,ca,ck,cr,_=mv;o=0 if black else 2;fr,to=p[0],p[-1]
- make(B,((to,fr),0,0,False,0),black)
- if cr:B[o+1]&=~(1<<fr);B[o]|=1<<fr
+ return wk
+def unmake(B,mv,black,wk):
+ p,ca,ck,cr,_=mv;o=2*(not black);fr,to=p[0],p[-1]
+ B[o+1 if wk or cr else o]&=~(1<<to);B[o+1 if wk else o]|=1<<fr
  B[2-o]|=ca&~ck;B[3-o]|=ck
 def search(B,black,depth,alpha,beta,ply,nc):
- NOD[0]+=1
- if NOD[0]>=BUD[0]:raise A()
+ N[0]+=1
+ if N[0]>=N[1]:raise A()
  if nc>=40:return 0
- key=(B[0],B[1],B[2],B[3],black)
- ix=(B[0]^(B[1]<<1)^(B[2]<<2)^(B[3]<<3)^black)&TTM
- ent=TT[ix];ttm=ent[1] if ent and ent[0]==key else None
+ key=(*B,black)
+ ix=(B[0]^B[1]*2^B[2]*4^B[3]*8^black)&TTM
+ e=TT[ix];ttm=None
+ if e and e[0]==key:
+  if e[1]>=depth:
+   f=e[2];s=e[3]
+   if f==1 or f==2 and s>=beta or f==3 and s<=alpha:return s
+  ttm=e[4]
  mv=gen(B,black)
- if not mv:return -MATE+ply
- if depth<=0 and not mv[0][1]:return ev(B,black)
- mv.sort(key=lambda m:m[4]+(10000 if m==ttm else 0),reverse=True)
- best=-10**9;bestm=None;a=alpha
+ if not mv:return ply-1e5
+ if depth<=0 and not(mv[0][1]|mv[0][2]):return ev(B,black)
+ j=ply*2;k0=K[j];k1=K[j+1]
+ mv.sort(key=lambda m:(m==ttm,m==k0,m==k1,m[4]+min(H.get(m[0],0),3000)),reverse=True)
+ best=-1e5;a=alpha
  for m in mv:
-  make(B,m,black);nn=0 if m[1] else nc+1
+  wk=make(B,m,black);nn=0 if m[1] else nc+1
   try:v=-search(B,not black,depth-1,-beta,-a,ply+1,nn)
-  except A:unmake(B,m,black);raise
-  unmake(B,m,black)
+  except A:unmake(B,m,black,wk);raise
+  unmake(B,m,black,wk)
   if v>best:best=v;bestm=m
   if v>a:a=v
-  if a>=beta:break
- TT[ix]=(key,bestm)
+  if a>=beta:
+   if not m[1]:
+    if K[j]!=m:K[j+1]=K[j];K[j]=m
+    H[m[0]]=H.get(m[0],0)+depth**2
+   break
+ fl=(best<=alpha)*3 or(best>=beta)*2 or 1
+ TT[ix]=(key,depth,fl,best,bestm)
  return best
 def root(B,black,nc):
  mv=gen(B,black)
  if len(mv)==1:return mv[0]
- NOD[0]=0;best=mv[0]
+ n=sum(map(int.bit_count,B))
+ N[1]=6000+3000*(n<20)+6000*(n<14)+7000*(n<8)
+ N[0]=0;best=mv[0]
  try:
   for d in range(1,31):
-   bs=-10**9;al=-10**9;cb=best
+   mv.insert(0,mv.pop(mv.index(best)))
+   bs=al=-1e5;cb=best
    for m in mv:
-    make(B,m,black);nn=0 if m[1] else nc+1
-    v=-search(B,not black,d-1,-10**9,-al,1,nn)
-    unmake(B,m,black)
+    wk=make(B,m,black);nn=0 if m[1] else nc+1
+    v=-search(B,not black,d-1,-1e5,-al,1,nn)
+    unmake(B,m,black,wk)
     if v>bs:bs=v;cb=m
     if v>al:al=v
    best=cb
-   if bs>=MATE-100 or bs<=-MATE+100:break
+   if abs(bs)>=99900:break
  except A:pass
  return best
 def parse_pos(s):
- t,side,nc=s.split();B=[0,0,0,0]
+ t,side,nc=s.split();B=[0]*4
  for i,ch in enumerate(t):
-  r=i//4;f=(i%4)*2+(r%2);sq=r*8+f;k='bBwW'.find(ch)
+  sq=2*i+(i//4)%2;k='bBwW'.find(ch)
   if k>=0:B[k]|=1<<sq
  return B,side=='b',int(nc)
-FL="abcdefgh"
-def post(b,p,d):return json.load(urlopen(b+p,json.dumps(d).encode()))
+def Q(b,p,d):return json.load(urlopen(b+p,json.dumps(d).encode()))
 def main():
- b=os.environ["MAKEFUN_ENV_URL"]
+ b=os.getenv("MAKEFUN_ENV_URL")
  while True:
-  g=post(b,"/game",{})
+  g=Q(b,"/game",{})
   if g["status"][0]=="d":break
   while g["status"][0]=="y":
    B,bl,nc=parse_pos(g["position"]);L=g["legal_moves"]
-   m="".join(FL[s&7]+str((s>>3)+1) for s in root(B,bl,nc)[0])
+   m="".join(chr(97+(s&7))+str(s//8+1) for s in root(B,bl,nc)[0])
    if m not in L:m=L[0]
-   try:g=post(b,"/move",{"game":g["game"],"move":m})
-   except:g=post(b,"/move",{"game":g["game"],"move":L[0]})
+   d={"game":g["game"],"move":m}
+   try:g=Q(b,"/move",d)
+   except:d["move"]=L[0];g=Q(b,"/move",d)
 main()
